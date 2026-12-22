@@ -346,7 +346,7 @@ body.no-palette #palette-card { display: none; }
       <div class="code">
         <div id="cur-line"></div>
         <pre id="highlight" aria-hidden="true"></pre>
-        <textarea id="source" spellcheck="false" autocomplete="off" wrap="off"></textarea>
+        <textarea id="source" aria-label="AZAORI のプログラム" spellcheck="false" autocomplete="off" wrap="off"></textarea>
       </div>
     </div>
   </section>
@@ -478,6 +478,9 @@ function renderHighlight() {
   const frag = document.createDocumentFragment();
   const text = source.value;
   let m;
+  // 省略の字は前から順に重ねる（字のかたまりごとに source.value を読み直すと、長いプログラムで画面が固まる）
+  const pending = ghostSource === text ? [...ghosts].sort((a, b) => a.at - b.at) : [];
+  let nextGhost = 0;
   HL_PATTERN.lastIndex = 0;
   while ((m = HL_PATTERN.exec(text)) !== null) {
     const group = m.findIndex((g, i) => i > 0 && g !== undefined);
@@ -485,7 +488,9 @@ function renderHighlight() {
     if (cls === "h-fn" && CONTROL_WORDS.has(m[0])) cls = "h-ctl";
     if (cls === "h-fn" && OUTSIDE_WORDS.has(m[0])) cls = "h-out";
     if (cls === "h-hira" && m[0] === "どれ") cls = "h-out";  // どれ は人に選んでもらう（外の世界）
-    appendSegment(frag, m[0], cls, m.index);
+    const end = m.index + m[0].length, here = [];
+    while (nextGhost < pending.length && pending[nextGhost].at < end) here.push(pending[nextGhost++]);
+    appendSegment(frag, m[0], cls, m.index, here);
   }
   frag.append(document.createTextNode("\n"));  // 最後の改行のあとも高さをそろえる
   highlight.replaceChildren(frag);
@@ -539,18 +544,15 @@ function scheduleAnalyze() {
   }, 120);
 }
 
-function appendSegment(frag, text, cls, start) {
+function appendSegment(frag, text, cls, start, ghostsHere) {
   // エラーの場所にかかる部分には赤い波線（h-err）を、省略した主語を補う字には薄い字（ghost）を重ねる
   const end = start + text.length;
   const cuts = new Set([start, end]);
   if (errorSpan) for (const p of errorSpan) if (p > start && p < end) cuts.add(p);
   const marks = new Map();
-  if (ghostSource === source.value) {
-    for (const g of ghosts) {
-      if (g.at < start || g.at >= end) continue;
-      cuts.add(g.at); cuts.add(Math.min(Math.max(g.to, g.at + 1), end));
-      marks.set(g.at, g);
-    }
+  for (const g of ghostsHere) {
+    cuts.add(g.at); cuts.add(Math.min(Math.max(g.to, g.at + 1), end));
+    marks.set(g.at, g);
   }
   const points = [...cuts].sort((a, b) => a - b);
   for (let i = 0; i + 1 < points.length; i++) {
@@ -626,6 +628,13 @@ $("#open-reference").addEventListener("click", () => showView("reference"));
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".menu-wrap")) document.querySelectorAll(".popover").forEach((p) => (p.hidden = true));
 });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  document.querySelectorAll(".popover:not([hidden])").forEach((p) => {
+    p.hidden = true;
+    p.parentElement.querySelector("button").focus();
+  });
+});
 document.querySelectorAll(".section-head").forEach((head) => {
   head.addEventListener("click", (e) => {
     if (e.target.closest("button")) return;
@@ -693,7 +702,7 @@ async function run() {
       return;
     }
     if (id !== runId) return;
-    for (const ev of poll.events) appendEvent(ev, lines);
+    appendEvents(poll.events, lines);
     since += poll.events.length;
     if (poll.status === "waiting") {
       // 答えたあとに遅れて届いた、前の質問の知らせは無視する
@@ -829,15 +838,21 @@ $("#readings").addEventListener("click", (e) => {
   span.classList.add("shown");
 });
 
-function appendEvent(ev, lines) {
-  const list = $("#results-list");
+// まとめて足し、最後の行だけを見えるところに送る（1行ずつ送ると、行が多いときに何十秒もかかる）
+function appendEvents(events, lines) {
+  if (!events.length) return;
+  const rows = events.map((ev) => eventRow(ev, lines));
+  $("#results-list").append(...rows);
+  rows[rows.length - 1].scrollIntoView({ block: "nearest" });
+}
+
+function eventRow(ev, lines) {
   const row = el("div", ev.kind === "結果" ? "row" : `row ev-${ev.kind}`);
   const src = el("div", "src");
   if (EVENT_BADGE[ev.kind]) src.append(el("span", `badge b-${ev.kind}`, EVENT_BADGE[ev.kind]), " ");
   src.append((lines[ev.line - 1] || "").trim());
   row.append(el("span", "ln", `${ev.line}行`), src, el("pre", "out", ev.text));
-  list.append(row);
-  row.scrollIntoView({ block: "nearest" });
+  return row;
 }
 
 function setRunning(running) {
@@ -1081,7 +1096,7 @@ $("#copy").addEventListener("click", async () => {
 
 function onEdit() {
   try { localStorage.setItem(DRAFT_KEY, source.value); } catch {}
-  $("#file-dirty").hidden = false;
+  setDirty(true);
   updateCurLine();
   errorSpan = null;  // 書き換えたら、前のエラーの場所は消す
   renderHighlight();
@@ -1114,7 +1129,7 @@ source.addEventListener("keydown", (e) => {
       source.setRangeText("\n" + indent, pos, source.selectionEnd, "end");
       onEdit();
     }
-  } else if (e.key === "Tab" && !e.isComposing) {
+  } else if (e.key === "Tab" && !e.isComposing && !e.shiftKey) {  // Shift+Tab は、キーボードでエディタの外へ出るために残す
     e.preventDefault();
     if (!completeWord()) {
       source.setRangeText("  ", source.selectionStart, source.selectionEnd, "end");
@@ -1364,6 +1379,9 @@ $("#samples").addEventListener("change", (e) => {
   const s = samples.find((x) => x.name === e.target.value);
   e.target.value = "";
   if (!s) return;
+  // 開くと書きかけは残らない（元に戻す もできない）ので、保存していないときは確かめる
+  if (!$("#file-dirty").hidden && source.value.trim() && source.value !== s.source
+    && !confirm(`いま書いているプログラムは保存されていません。「${s.name}」を開くと消えます。開きますか？`)) return;
   source.value = s.source;
   onEdit();
   setFileName(s.name);
@@ -1381,9 +1399,15 @@ $("#save").addEventListener("click", async () => {
   statusBar.textContent = `✓ ${name}.azo をブラウザに保存しました`;
 });
 
+// 保存していない印（●）。読み込み直しても書きかけだと分かるように、下書きと一緒に覚えておく
+function setDirty(dirty) {
+  $("#file-dirty").hidden = !dirty;
+  try { localStorage.setItem("azaori-dirty", dirty ? "1" : ""); } catch {}
+}
+
 function setFileName(name) {
   $("#file-name").textContent = `${name}.azo`;
-  $("#file-dirty").hidden = true;
+  setDirty(false);
   try { localStorage.setItem("azaori-file-name", name); } catch {}
 }
 
@@ -1472,6 +1496,7 @@ async function loadReference() {
   let fileName = null;
   try { fileName = localStorage.getItem("azaori-file-name"); } catch {}
   $("#file-name").textContent = `${fileName || "無題"}.azo`;
+  try { $("#file-dirty").hidden = !(draft && localStorage.getItem("azaori-dirty")); } catch {}
   renderHighlight();
   updateGutter();
   run();

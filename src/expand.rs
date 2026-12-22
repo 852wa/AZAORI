@@ -91,8 +91,11 @@ fn expand_top(expr: &Node, next: &mut dyn FnMut() -> String) -> (String, String)
     (String::new(), expand_expr(expr))
 }
 
+/// くり返し書く主語の長さ（バイト）の上限。入れ子の主語を書くたびに倍になるのを防ぐ
+const MAX_REPEATED: usize = 6_000;
+
 /// （）の中など、先に名前を付けられない場所の式。主語がくり返し計算しても同じ値になるなら、
-/// 主語をもう一度書いて省略を書き出す（乱・待 や自分で作った操作を含む主語は、省略のままにする）
+/// 主語をもう一度書いて省略を書き出す（乱・待 や自分で作った操作を含む主語と、とても長い主語は、省略のままにする）
 pub fn expand_expr(expr: &Node) -> String {
     if let Node::Expr { subject, steps } = expr {
         let subject_text = value(subject);
@@ -100,7 +103,9 @@ pub fn expand_expr(expr: &Node) -> String {
             &subject_text,
             &expand_steps(
                 steps,
-                if is_plain(subject) || is_repeatable(subject) {
+                if subject_text.len() <= MAX_REPEATED
+                    && (is_plain(subject) || is_repeatable(subject))
+                {
                     Some(&subject_text)
                 } else {
                     None

@@ -21,6 +21,9 @@ pub const MAX_MATH_OPS: usize = 1000;
 /// 続けて書いた漢字（熟語）の長さの上限。熟語の前の字を何重にも重ねた式を作らせない
 pub const MAX_WORD: usize = 30;
 
+/// 省略で補う主語の書き方（Elision::text）に残す字の数
+const MAX_ELISION_TEXT: usize = 200;
+
 /// 記号の優先順位（conformance/language.json の math_precedence）。記号でなければ 0
 pub fn precedence(op: &str) -> u8 {
     language()["math_precedence"][op]
@@ -145,6 +148,11 @@ impl Parser {
         }
     }
     fn with_subject<T>(&mut self, subject: String, f: impl FnOnce(&mut Self) -> T) -> T {
+        // 画面に薄く重ねるだけなので、とても長い主語は始めだけでよい（省略の数だけ写されるため）
+        let subject = match subject.char_indices().nth(MAX_ELISION_TEXT) {
+            Some((end, _)) => format!("{}…", &subject[..end]),
+            None => subject,
+        };
         self.subjects.push(subject);
         let result = f(self);
         self.subjects.pop();
@@ -726,7 +734,7 @@ impl Parser {
         };
         if !self.at_fn() {
             return Err(
-                self.error("「回」のうしろには、くりかえす演算を書きます（例: 1 回 10 自和）")
+                self.error("「回」のうしろには、くりかえす演算を書きます（例: 1 回 10 自足）")
             );
         }
         let body = Box::new(self.phrase()?);
@@ -1048,6 +1056,15 @@ mod tests {
                  }| (line, col, end, text),
             )
             .collect()
+    }
+
+    #[test]
+    fn loop_examples_can_be_run_as_written() {
+        // 「和」は「足」に変わったので、古い書き方の例は動かない
+        let error = parse_with_elisions("1 回 10").unwrap_err();
+        assert!(error.message.contains("（例: 1 回 10 自足）"));
+        assert!(parse_with_elisions("1 回 10 自足").is_ok());
+        assert!(!super::language().to_string().contains("自和"));
     }
 
     #[test]

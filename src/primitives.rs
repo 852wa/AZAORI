@@ -866,6 +866,7 @@ fn pervasive2(name: &str, a: &Arr, b: &Arr) -> Result<Arr, AzaError> {
             });
         }
     }
+    let mut total = 0;
     let data = (0..n)
         .map(|i| {
             let x = a
@@ -880,7 +881,10 @@ fn pervasive2(name: &str, a: &Arr, b: &Arr) -> Result<Arr, AzaError> {
                 return Ok(result);
             }
             if matches!(x, Elem::Array(_)) || matches!(y, Elem::Array(_)) {
-                Ok(pack(pervasive2(name, &item(&x), &item(&y))?))
+                // 1つずつは上限の中でも、集めると上限を超えることがある（作り終わる前に止める）
+                let value = pervasive2(name, &item(&x), &item(&y))?;
+                add_total(&mut total, &value)?;
+                Ok(pack(value))
             } else {
                 scalar_dyad(name, &x, &y)
             }
@@ -1129,6 +1133,7 @@ fn unique_mask(a: &Arr) -> Result<Arr, AzaError> {
         (1, 1)
     } else {
         let rows = a.shape[0];
+        check_size(rows)?; // 0列の表は、中身がなくても行だけがとても多いことがある
         (
             rows,
             match a.data.len().checked_div(rows) {
@@ -1292,11 +1297,18 @@ fn index(x: &Elem, len: usize) -> Result<usize, AzaError> {
     }
 }
 fn pick(a: &Arr, b: &Arr) -> Result<Arr, AzaError> {
-    let items = as_list(a, "番")?;
-    let positions = as_list(b, "番")?;
-    let data = positions
-        .iter()
-        .map(|p| Ok(items[index(p, items.len())?].clone()))
+    // 要素の一覧を作らずに読む（大きなリストから1つずつ取り出すくりかえしが遅くならないように）
+    for x in [a, b] {
+        if x.rank() > 1 {
+            as_list(x, "番")?;
+        }
+    }
+    let len = a.data.len();
+    let data = (0..b.data.len())
+        .map(|i| {
+            let p = b.data.get(i).expect("position index");
+            Ok(a.data.get(index(&p, len)?).expect("picked index"))
+        })
         .collect::<Result<Vec<_>, AzaError>>()?;
     Ok(if b.is_scalar() {
         item(&data[0])
@@ -1521,7 +1533,11 @@ fn reshape(a: &Arr, b: &Arr) -> Result<Arr, AzaError> {
     }
     // 形の積を大きな整数のまま確かめる（とても大きな形でも、個数をそのまま伝えるため）
     let total = check_size_big(&dims.iter().product())?;
-    let shape: Vec<usize> = dims.iter().map(|n| n.to_usize().unwrap_or(0)).collect();
+    // 0 が入った形は個数が0になるので、1つずつの長さも確かめる（WASM の usize は32ビット）
+    let shape = dims
+        .iter()
+        .map(|n| n.to_u32().map(|n| n as usize).ok_or_else(|| size_error(n)))
+        .collect::<Result<Vec<_>, _>>()?;
     if total > 0 && a.data.is_empty() {
         return Err(err("空のリストは並べ直せません"));
     }
@@ -1581,8 +1597,8 @@ fn transpose_axes(axes: &Arr, a: &Arr) -> Result<Arr, AzaError> {
         .map(|x| {
             whole(x, "転")
                 .ok()
-                .and_then(|n| n.to_usize())
-                .filter(|n| *n > 0)
+                .filter(|n| n.is_positive())
+                .map(|n| n.to_usize().unwrap_or(usize::MAX))
                 .ok_or_else(|| err("「転」の向きは1以上の整数にしてください"))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -2003,11 +2019,16 @@ fn exchange(a: &Arr, b: &Arr) -> Result<Arr, AzaError> {
         return replace(a);
     }
     if is_nested(a) {
+        let mut total = 0;
         let data = a
             .data
             .iter()
             .map(|x| match x {
-                Elem::Array(v) => Ok(Elem::Array(Box::new(replace(v)?))),
+                Elem::Array(v) => {
+                    let value = replace(v)?;
+                    add_total(&mut total, &value)?;
+                    Ok(Elem::Array(Box::new(value)))
+                }
                 _ => Ok(x.clone()),
             })
             .collect::<Result<_, AzaError>>()?;

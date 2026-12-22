@@ -339,3 +339,38 @@ fn sandbox_rejects_existing_and_dangling_links() {
         }
     }
 }
+
+#[test]
+fn a_reader_that_stops_early_is_not_an_error() {
+    // `azaori ... | head -1` のように、読む側が先に閉じたとき
+    let cwd = scratch();
+    fs::write(cwd.join("many.azo"), "1000 連\n".repeat(3000)).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_azaori"))
+        .arg("many.azo")
+        .current_dir(&cwd)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(text(&out.stderr), "");
+    assert!(out.status.success());
+}
+
+#[test]
+fn file_problems_are_explained_in_japanese() {
+    let cwd = scratch();
+    fs::create_dir_all(cwd.join("files")).unwrap();
+    fs::write(cwd.join("files/sjis.txt"), [0x83, 0x40]).unwrap();
+    fs::write(cwd.join("files/bom.txt"), "\u{feff}80\n65\n").unwrap();
+    fs::write(cwd.join("sjis.azo"), [0x83, 0x40]).unwrap();
+    let out = cli(&["-e", "「none.txt」 外読"], "", &cwd);
+    assert!(text(&out.stderr).contains("ファイル \"none.txt\" が files にありません"));
+    let out = cli(&["-e", "「sjis.txt」 外読"], "", &cwd);
+    assert!(text(&out.stderr).contains("UTF-8 で保存し直してください"));
+    let out = cli(&["sjis.azo"], "", &cwd);
+    assert!(text(&out.stderr).contains("UTF-8 で保存し直してください"));
+    let out = cli(&["-e", "「bom.txt」 外読 各数 総足"], "", &cwd);
+    assert_eq!(text(&out.stdout), "145\n", "{}", text(&out.stderr));
+}

@@ -75,6 +75,37 @@ async function main() {
     await page.locator('#show-ghost').evaluate(x=>{x.checked=false;x.dispatchEvent(new Event('change'));});
     assert(await page.evaluate(()=>document.body.classList.contains('no-ghost')));
     await page.locator('#show-ghost').evaluate(x=>{x.checked=true;x.dispatchEvent(new Event('change'));});
+    // 大きな値・多くの行・深い（）でも、画面が固まらずに結果が出る
+    const timed=async source=>{const start=Date.now();const out=await run(source);return [out,Date.now()-start];};
+    const [large,largeTime]=await timed('1000000 連');
+    assert(large[0].endsWith(' 1000000')&&largeTime<20000,`1000000 連: ${largeTime}ms`);
+    // fill は長い文を入れるのが遅いので、値を直接入れる
+    await page.evaluate(()=>{const s=document.querySelector('#source');s.value='1\n'.repeat(5000);s.dispatchEvent(new Event('input'));});
+    const start=Date.now();
+    await page.locator('#run').click();
+    await page.waitForFunction(()=>document.querySelector('#stop').hidden&&document.querySelectorAll('#results-list .out').length===5000);
+    assert(Date.now()-start<15000,`5000行: ${Date.now()-start}ms`);
+    let nested='1 足 1';
+    for(let i=0;i<40;i++)nested=`（${nested}） 足 個`;
+    assert.deepEqual(await run(nested),['42']);
+    // 保存していない書きかけは、確かめてからサンプルに置き換える
+    await page.locator('#source').fill('※ 書きかけ\n1');
+    const dialogs=[];
+    page.once('dialog',dialog=>{dialogs.push(dialog.message());dialog.dismiss();});
+    await page.locator('#samples').selectOption({index:1});
+    assert.equal(dialogs.length,1);
+    assert.equal(await page.locator('#source').inputValue(),'※ 書きかけ\n1');
+    await page.reload();
+    await page.waitForFunction(()=>document.querySelector('#status').className==='ok');
+    assert(await page.locator('#file-dirty').isVisible());
+    await page.locator('#auto').uncheck();
+    // キーボードだけで、エディタの外へ出たりメニューを閉じたりできる
+    await page.locator('#source').focus();
+    await page.keyboard.press('Shift+Tab');
+    assert.notEqual(await page.evaluate(()=>document.activeElement.id),'source');
+    await page.locator('#settings').click();
+    await page.keyboard.press('Escape');
+    assert(await page.locator('#settings-menu').isHidden());
     await run('1 2 3 総足');
     await page.setViewportSize({width:390,height:844});
     await page.screenshot({path:path.join(root,'target/playground-mobile.png'),fullPage:true});

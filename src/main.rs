@@ -122,7 +122,11 @@ fn main() {
             .map(String::as_str)
             .or_else(|| info.payload().downcast_ref::<&str>().copied())
             .unwrap_or("");
-        if message.contains("failed printing to stdout") && message.contains("Broken pipe") {
+        // 文は OS の言語で変わるので、番号でも見分ける（Windows では 109・232）
+        let closed = ["Broken pipe", "(os error 109)", "(os error 232)"];
+        if message.contains("failed printing to stdout")
+            && closed.iter().any(|text| message.contains(text))
+        {
             std::process::exit(0);
         }
         default_hook(info);
@@ -153,8 +157,14 @@ fn real_main() {
     }
     let source = match options.source.unwrap() {
         Source::Inline(source) => source,
-        Source::File(path) => std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| fail(&format!("{}: {error}", path.display()))),
+        Source::File(path) => std::fs::read_to_string(&path).unwrap_or_else(|error| {
+            let reason = if error.kind() == io::ErrorKind::InvalidData {
+                "UTF-8 の文字として読めません（UTF-8 で保存し直してください）".into()
+            } else {
+                error.to_string()
+            };
+            fail(&format!("{}: {reason}", path.display()))
+        }),
     };
     let source = source.trim_start_matches('\u{feff}');
     let result = (|| -> Result<(), AzaError> {

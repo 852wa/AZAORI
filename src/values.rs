@@ -17,6 +17,8 @@ pub const MAX_NESTING: usize = 1_000;
 /// 1つの値の中の要素の総数（入れ子の中も数える）の上限
 pub const MAX_TOTAL: usize = 10 * MAX_SIZE;
 pub const DISPLAY_DIGITS: usize = 4_000;
+/// 表の列をそろえて表示する文字数の上限（これを超える表は、そろえずに表示する）
+const MAX_PADDED: usize = 50_000_000;
 
 #[derive(Clone, Debug)]
 pub enum Elem {
@@ -743,6 +745,9 @@ pub fn format_value(a: &Arr) -> String {
                 .unwrap_or(0)
         })
         .collect();
+    // 1つだけとても長い要素があると、そろえる空白だけでメモリを使い切るので、そのときはそろえない
+    let padded = (widths.iter().sum::<usize>()).saturating_mul(cells.len() / width);
+    let align = padded <= MAX_PADDED;
     let mut lines = Vec::new();
     for (i, row) in cells.chunks(width).enumerate() {
         if a.rank() > 2 && i > 0 && i % a.shape[a.rank() - 2] == 0 {
@@ -751,7 +756,13 @@ pub fn format_value(a: &Arr) -> String {
         lines.push(
             row.iter()
                 .enumerate()
-                .map(|(j, c)| format!("{}{c}", " ".repeat(widths[j] - c.chars().count())))
+                .map(|(j, c)| {
+                    if align {
+                        format!("{}{c}", " ".repeat(widths[j] - c.chars().count()))
+                    } else {
+                        c.clone()
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(" "),
         );

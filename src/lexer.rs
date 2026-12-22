@@ -322,10 +322,11 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, Error> {
                 }
                 let mut k = i;
                 while k < j {
-                    let remaining: String = chars[k..j].iter().collect();
-                    let Some(&(word, word_kind)) =
-                        WORDS.iter().find(|(word, _)| remaining.starts_with(word))
-                    else {
+                    let Some(&(word, word_kind)) = WORDS.iter().find(|(word, _)| {
+                        word.chars()
+                            .eq(chars[k..j].iter().copied().take(word.chars().count()))
+                    }) else {
+                        let remaining: String = chars[k..j].iter().collect();
                         return Err(error(&map, format!("「{remaining}」は使えません。ひらがなで書ける言葉は「は」「とは」「これ」「それ」「あれ」「ここ」「どれ」です"), line_no, k, j));
                     };
                     let next = k + word.chars().count();
