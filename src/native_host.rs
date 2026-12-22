@@ -98,10 +98,28 @@ impl Host for StdioHost {
     }
     fn read_file(&mut self, name: &str) -> Result<String, AzaError> {
         let path = self.path(name)?;
-        if std::fs::metadata(&path).map_err(io_error)?.len() > MAX_FILE_BYTES as u64 {
+        // 見つからないときの文は、プレイグラウンドと同じにする
+        let read_error = |error: io::Error| {
+            match error.kind() {
+            io::ErrorKind::NotFound => {
+                AzaError::new(format!("ファイル \"{name}\" が files にありません")).with_kind("host")
+            }
+            io::ErrorKind::InvalidData => AzaError::new(format!(
+                "ファイル \"{name}\" は UTF-8 の文字として読めません（UTF-8 で保存し直してください）"
+            ))
+            .with_kind("host"),
+            _ => io_error(error),
+        }
+        };
+        if std::fs::metadata(&path).map_err(read_error)?.len() > MAX_FILE_BYTES as u64 {
             return Err(AzaError::new("ファイルが大きすぎます（10MBまで）"));
         }
-        std::fs::read_to_string(path).map_err(io_error)
+        let text = std::fs::read_to_string(path).map_err(read_error)?;
+        // 表計算ソフトなどが先頭に付ける BOM は、中身の文字ではない（プログラムのファイルと同じ扱い）
+        Ok(match text.strip_prefix('\u{feff}') {
+            Some(rest) => rest.to_owned(),
+            None => text,
+        })
     }
     fn write_file(&mut self, name: &str, text: &str) -> Result<(), AzaError> {
         let path = self.path(name)?;
