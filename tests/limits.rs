@@ -103,3 +103,30 @@ fn one_very_long_cell_does_not_pad_the_whole_table() {
     assert_eq!(shown[0], "20000 2");
     assert!(shown[1].len() < 2_000_000);
 }
+
+#[test]
+fn nested_subjects_do_not_double_the_readings_and_expansion() {
+    // 主語を書き直すたびに倍になると、25段ほどでメモリを使い切る（（）は100段まで書ける）
+    let nest = |depth: usize| {
+        (0..depth).fold(String::from("1 足 1"), |inner, _| {
+            format!("（{inner}） 足 個")
+        })
+    };
+    assert_eq!(everything(&nest(99)).unwrap(), ["101"]);
+    let mut anonymous = String::from("これ 足 1");
+    for _ in 0..99 {
+        anonymous = format!("（{anonymous}） 足 個");
+    }
+    assert_eq!(
+        everything(&format!("【f】とは {anonymous}\n1 【f】")).unwrap(),
+        ["101"]
+    );
+    // 書き出すと（）が1段増えるので、上限より少し浅い式で確かめる
+    let program = parser::parse(&nest(90)).unwrap();
+    let plain = readings::read_program(&program);
+    let marked = readings::read_program_marked(&program);
+    assert_eq!(plain[0].1, readings::strip_marks(&marked[0].1));
+    // 展開は、とても長くなっても同じ結果になるプログラムのまま
+    let expanded = expand::expand_program(&program);
+    assert_eq!(everything(&expanded[0].1).unwrap(), ["92"]);
+}

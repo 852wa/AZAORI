@@ -73,6 +73,24 @@ fn read_program_with(program: &Node, marked: bool) -> Vec<(usize, String)> {
     result
 }
 
+/// 文の中でくり返す値の読みの長さ（字）の上限と、超えたときに残す長さ。
+/// 入れ子の主語や これ・それ を読むたびに、文の長さが倍になるのを防ぐ
+const MAX_REPEATED: usize = 2_000;
+const SHORTENED: usize = 40;
+
+/// くり返して書く読み。とても長いときは、始めだけにする（目印の有無で文が変わらないように、除いて数える）
+fn repeated(text: &str) -> String {
+    if text.len() <= MAX_REPEATED {
+        return text.into();
+    }
+    let plain = strip_marks(text);
+    if plain.chars().count() <= MAX_REPEATED {
+        return text.into();
+    }
+    let head: String = plain.chars().take(SHORTENED).collect();
+    format!("（{head}…）")
+}
+
 fn comparisons(label: &str) -> bool {
     matches!(label, "等" | "異" | "超" | "未満" | "以上" | "以下" | "含")
 }
@@ -190,16 +208,17 @@ impl Reader {
         }
     }
     fn steps(&mut self, steps: &[Node], subject: &str) -> String {
-        self.subjects.push(subject.into());
+        self.subjects.push(repeated(subject));
         let result = self.steps_inner(steps, subject);
         self.subjects.pop();
         result
     }
     fn steps_inner(&mut self, steps: &[Node], subject: &str) -> String {
         let mut text = subject.to_owned();
+        let subject = repeated(subject);
         let mut is_condition = false;
         for step in steps {
-            text = self.step_text(step, text, subject, &mut is_condition);
+            text = self.step_text(step, text, &subject, &mut is_condition);
             if let Some(key) = step.step_key() {
                 // 途中のまとまり: この手順までの読みを囲む（マウスを乗せると、その手順の結果が見える）
                 text = self.mark(&key, &text);
@@ -537,7 +556,7 @@ impl Reader {
             .last()
             .cloned()
             .unwrap_or_else(|| "あれ".into());
-        self.args.push((s.into(), r.into(), are));
+        self.args.push((repeated(s), repeated(r), are));
         let result = match body {
             Node::Train { steps } => self.steps(steps, s),
             _ => self.expr(body),
