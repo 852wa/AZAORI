@@ -53,3 +53,53 @@ fn long_symbol_chains_are_limited() {
     let worst = format!("{worst}{} 足 0", " + 1".repeat(900));
     assert_eq!(everything(&worst).unwrap(), ["1000"]);
 }
+
+fn fails(source: &str, expected: &str) {
+    let error = everything(source).unwrap_err();
+    assert!(error.contains(expected), "{source}: {error}");
+}
+
+#[test]
+fn collected_results_are_limited_while_they_are_made() {
+    // どれも、1つずつは上限の中でも、集めると数ギガバイトになる（作り終わってから確かめるのでは遅い）
+    for source in [
+        "1000 連 足 （1000000 連 包） 個",
+        "（1 1000000 列 1000 2） 総連 個",
+        "（1 列 1000） 内足連 （1000000 列 1000） 個",
+        "（1000000 連 包） 選 1000",
+        "【a】は （1000000 連 包） 列 20",
+    ] {
+        fails(source, "要素が多すぎます（入れ子の中まで数えて");
+    }
+    let long = "b".repeat(90_000);
+    fails(
+        &format!("（「aaaaaaaaaa」 包 列 1000） 換 「a」 「{long}」 個"),
+        "要素が多すぎます（入れ子の中まで数えて",
+    );
+    assert_eq!(everything("5 連 足 （2 連 包） 個").unwrap(), ["5"]);
+}
+
+#[test]
+fn folds_that_nest_deeper_each_time_are_limited() {
+    fails("100000 連 各（列 1） 総別", "入れ子が深すぎます");
+    fails("100000 連 各（列 1） 累別", "入れ子が深すぎます");
+    assert_eq!(everything("3 連 各（列 1） 総別").unwrap(), ["（（1））"]);
+}
+
+#[test]
+fn shapes_with_zero_are_limited_too() {
+    fails("1 列 1000000000000 0 初", "要素が多すぎます");
+    fails(
+        "1 列 1000000000000000000000000000000 0 形",
+        "要素が多すぎます（約31桁の数の個数）",
+    );
+    assert_eq!(everything("1 列 3 0 初").unwrap(), ["1 0 0"]);
+}
+
+#[test]
+fn one_very_long_cell_does_not_pad_the_whole_table() {
+    let source = "【長】は 1 列 900000 組 「」\n（0 列 20000 2） 替 （1 1 結 （【長】 包）） 形\n（0 列 20000 2） 替 （1 1 結 （【長】 包））";
+    let shown = everything(source).unwrap();
+    assert_eq!(shown[0], "20000 2");
+    assert!(shown[1].len() < 2_000_000);
+}

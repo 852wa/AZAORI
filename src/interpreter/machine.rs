@@ -283,6 +283,16 @@ impl Machine<'_> {
                 }
             }
             if index == steps.len() {
+                // 最後の結果も確かめる（表示や名前を付けた値も上限の中に収める）
+                if let Some(value) = &machine.value {
+                    if let Err(error) = crate::values::check_nesting(value) {
+                        let signal = error.into();
+                        return Err(match steps.last() {
+                            Some(step) => place_error(signal, step),
+                            None => signal,
+                        });
+                    }
+                }
                 return Ok(());
             }
             let acc = machine.take()?;
@@ -690,7 +700,7 @@ impl Machine<'_> {
                     }
                     self.finish(a);
                 } else {
-                    self.reduce_rows(Rc::new(base), Rc::new(a), scan, 0, Vec::new());
+                    self.reduce_rows(Rc::new(base), Rc::new(a), scan, 0, Vec::new(), 0);
                 }
             }
             "表" => {
@@ -906,6 +916,7 @@ impl Machine<'_> {
         scan: bool,
         row: usize,
         mut data: Vec<Elem>,
+        mut total: usize,
     ) {
         self.action(move |machine| {
             let width = *a.shape.last().unwrap();
@@ -983,12 +994,13 @@ impl Machine<'_> {
             let next_base = base.clone();
             machine.action(move |machine| {
                 let result = machine.take()?;
+                crate::values::add_total(&mut total, &result)?;
                 if scan {
                     data.extend(result.data.iter().cloned());
                 } else {
                     data.push(pack(result));
                 }
-                machine.reduce_rows(next_base, a, scan, row + 1, data);
+                machine.reduce_rows(next_base, a, scan, row + 1, data, total);
                 Ok(())
             });
             machine.series(base, terms, 1, acc, history, 0);
@@ -1034,6 +1046,8 @@ impl Machine<'_> {
                 if history.is_some() {
                     crate::values::add_total(&mut total, &value)?;
                 }
+                // 総別 のように、1回ごとに入れ子が深くなる演算もある
+                crate::values::check_nesting(&value)?;
                 let result = pack(value);
                 if let Some(history) = &mut history {
                     history.push(result.clone());
@@ -1242,6 +1256,7 @@ impl Machine<'_> {
             shape,
             index: 0,
             data: Vec::new(),
+            total: 0,
         });
         Ok(())
     }
@@ -1285,7 +1300,9 @@ impl Machine<'_> {
                 let terms = Rc::new(machine.take()?.data.to_vec());
                 let acc = terms[0].clone();
                 machine.action(move |machine| {
-                    state.data.push(pack(machine.take()?));
+                    let value = machine.take()?;
+                    crate::values::add_total(&mut state.total, &value)?;
+                    state.data.push(pack(value));
                     state.index += 1;
                     machine.inner_cells(state);
                     Ok(())
@@ -1293,7 +1310,7 @@ impl Machine<'_> {
                 machine.series(reduce, terms, 1, acc, None, 0);
                 Ok(())
             });
-            machine.inner_terms(combine, Rc::new(xs), Rc::new(ys), 0, Vec::new());
+            machine.inner_terms(combine, Rc::new(xs), Rc::new(ys), 0, Vec::new(), 0);
             Ok(())
         });
     }
@@ -1305,6 +1322,7 @@ impl Machine<'_> {
         ys: Rc<Vec<Elem>>,
         index: usize,
         mut data: Vec<Elem>,
+        mut total: usize,
     ) {
         self.action(move |machine| {
             if index == xs.len() {
@@ -1315,8 +1333,10 @@ impl Machine<'_> {
             let b = item(&ys[index]);
             let next_base = base.clone();
             machine.action(move |machine| {
-                data.push(pack(machine.take()?));
-                machine.inner_terms(next_base, xs, ys, index + 1, data);
+                let value = machine.take()?;
+                crate::values::add_total(&mut total, &value)?;
+                data.push(pack(value));
+                machine.inner_terms(next_base, xs, ys, index + 1, data, total);
                 Ok(())
             });
             machine.apply((*base).clone(), a, Some(b));
@@ -1364,6 +1384,8 @@ struct InnerState {
     shape: Vec<usize>,
     index: usize,
     data: Vec<Elem>,
+    /// 集めた結果の要素の総数（入れ子の中も数える）
+    total: usize,
 }
 
 /// i 番目の要素（整数・小数・文字だけの配列を、要素の一覧に広げずに読む）
