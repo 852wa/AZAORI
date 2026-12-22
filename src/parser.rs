@@ -734,7 +734,7 @@ impl Parser {
         };
         if !self.at_fn() {
             return Err(
-                self.error("「回」のうしろには、くりかえす演算を書きます（例: 1 回 10 自和）")
+                self.error("「回」のうしろには、くりかえす演算を書きます（例: 1 回 10 自足）")
             );
         }
         let body = Box::new(self.phrase()?);
@@ -1056,6 +1056,15 @@ mod tests {
                  }| (line, col, end, text),
             )
             .collect()
+    }
+
+    #[test]
+    fn loop_examples_can_be_run_as_written() {
+        // 「和」は「足」に変わったので、古い書き方の例は動かない
+        let error = parse_with_elisions("1 回 10").unwrap_err();
+        assert!(error.message.contains("（例: 1 回 10 自足）"));
+        assert!(parse_with_elisions("1 回 10 自足").is_ok());
+        assert!(!super::language().to_string().contains("自和"));
     }
 
     #[test]

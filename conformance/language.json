@@ -2772,7 +2772,7 @@
             "kana": [
               "かい"
             ],
-            "desc": "くりかえす（1 回 10 自和）",
+            "desc": "くりかえす（1 回 10 自足）",
             "modifier": false,
             "basic": true,
             "short": "くりかえす"
@@ -4290,7 +4290,7 @@
             "kana": [
               "かい"
             ],
-            "desc": "くりかえす（1 回 10 自和）",
+            "desc": "くりかえす（1 回 10 自足）",
             "modifier": false,
             "basic": true,
             "short": "くりかえす"
