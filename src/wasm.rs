@@ -55,7 +55,11 @@ impl Host for JsHost {
         Ok(())
     }
     fn event(&mut self, event: &Event) {
-        let _ = self.call("event", json!(event));
+        // 画面に出すのは文だけ。値まで渡すと、大きなリストの表示に何十秒もかかる
+        let _ = self.call(
+            "event",
+            json!({"kind":event.kind,"line":event.line,"text":event.text}),
+        );
     }
 }
 
